@@ -1,0 +1,117 @@
+// This Pine Script™ source code is subject to the terms of the Mozilla Public License 2.0
+// https://mozilla.org/MPL/2.0/
+
+//@version=6
+indicator("Swing Drawing", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// ─── Inputs ───────────────────────────────────────────────────────────────────
+swingLength    = input.int(5, "Swing Length", minval=1, maxval=50, group="Swing Detection",
+                 tooltip="Number of bars on each side to confirm a swing point")
+showLines      = input.bool(true, "Show Swing Lines", group="Display")
+showLabels     = input.bool(true, "Show Labels (HH/HL/LH/LL)", group="Display")
+showPrices     = input.bool(true, "Show Price on Labels", group="Display")
+colorSwingHigh = input.color(color.red, "Swing High Color", group="Colors")
+colorSwingLow  = input.color(color.green, "Swing Low Color", group="Colors")
+lineWidth      = input.int(2, "Line Width", minval=1, maxval=5, group="Style")
+lineStyle      = input.string("Solid", "Line Style", options=["Solid", "Dashed", "Dotted"], group="Style")
+
+// ─── Line Style Mapping ──────────────────────────────────────────────────────
+getLineStyle(s) =>
+    switch s
+        "Dashed" => line.style_dashed
+        "Dotted" => line.style_dotted
+        =>         line.style_solid
+
+lstyle = getLineStyle(lineStyle)
+
+// ─── Swing Detection ─────────────────────────────────────────────────────────
+swingHighPrice = ta.pivothigh(high, swingLength, swingLength)
+swingLowPrice  = ta.pivotlow(low, swingLength, swingLength)
+
+// ─── State Variables ─────────────────────────────────────────────────────────
+var float lastSwingHigh     = na
+var int   lastSwingHighBar  = na
+var float lastSwingLow      = na
+var int   lastSwingLowBar   = na
+
+var float prevSwingHigh     = na
+var float prevSwingLow      = na
+
+var line  lastHighLine       = na
+var line  lastLowLine        = na
+
+// ─── Process Swing Highs ─────────────────────────────────────────────────────
+if not na(swingHighPrice)
+    swingBar = bar_index - swingLength
+
+    // Determine label text: Higher High or Lower High
+    labelText = ""
+    if showLabels
+        if na(lastSwingHigh)
+            labelText := "SH"
+        else if swingHighPrice > lastSwingHigh
+            labelText := "HH"
+        else if swingHighPrice < lastSwingHigh
+            labelText := "LH"
+        else
+            labelText := "EH"
+
+        if showPrices
+            labelText := labelText + "\n" + str.tostring(swingHighPrice, format.mintick)
+
+        label.new(swingBar, swingHighPrice, labelText,
+                 style=label.style_label_down,
+                 color=colorSwingHigh,
+                 textcolor=color.white,
+                 size=size.small)
+
+    // Draw line connecting previous swing high to current
+    if showLines and not na(lastSwingHighBar)
+        lastHighLine := line.new(lastSwingHighBar, lastSwingHigh, swingBar, swingHighPrice,
+                                color=colorSwingHigh,
+                                width=lineWidth,
+                                style=lstyle)
+
+    prevSwingHigh    := lastSwingHigh
+    lastSwingHigh    := swingHighPrice
+    lastSwingHighBar := swingBar
+
+// ─── Process Swing Lows ──────────────────────────────────────────────────────
+if not na(swingLowPrice)
+    swingBar = bar_index - swingLength
+
+    // Determine label text: Higher Low or Lower Low
+    labelText = ""
+    if showLabels
+        if na(lastSwingLow)
+            labelText := "SL"
+        else if swingLowPrice > lastSwingLow
+            labelText := "HL"
+        else if swingLowPrice < lastSwingLow
+            labelText := "LL"
+        else
+            labelText := "EL"
+
+        if showPrices
+            labelText := labelText + "\n" + str.tostring(swingLowPrice, format.mintick)
+
+        label.new(swingBar, swingLowPrice, labelText,
+                 style=label.style_label_up,
+                 color=colorSwingLow,
+                 textcolor=color.white,
+                 size=size.small)
+
+    // Draw line connecting previous swing low to current
+    if showLines and not na(lastSwingLowBar)
+        lastLowLine := line.new(lastSwingLowBar, lastSwingLow, swingBar, swingLowPrice,
+                               color=colorSwingLow,
+                               width=lineWidth,
+                               style=lstyle)
+
+    prevSwingLow    := lastSwingLow
+    lastSwingLow    := swingLowPrice
+    lastSwingLowBar := swingBar
+
+// ─── Plot invisible series for Data Window reference ─────────────────────────
+plot(lastSwingHigh, "Last Swing High", display=display.data_window, color=colorSwingHigh)
+plot(lastSwingLow, "Last Swing Low", display=display.data_window, color=colorSwingLow)
