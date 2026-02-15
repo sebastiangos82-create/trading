@@ -2,12 +2,19 @@
 // https://mozilla.org/MPL/2.0/
 
 //@version=6
-indicator("Swing Drawing", overlay=true, max_lines_count=500, max_labels_count=500)
+indicator("Swing Drawing (Zigzag H↔L)", overlay=true, max_lines_count=500, max_labels_count=500)
+
+////////////////////////////////////////////////////////////////////////////////
+// Swing High/Low detection with zigzag connecting H and L alternately.
+// When two consecutive H or L are detected, an intermediate point (lowest
+// or highest between them) is automatically inserted to keep the H↔L
+// alternation intact.
+////////////////////////////////////////////////////////////////////////////////
 
 // ─── Inputs ───────────────────────────────────────────────────────────────────
 swingLength    = input.int(5, "Swing Length", minval=1, maxval=50, group="Swing Detection",
                  tooltip="Number of bars on each side to confirm a swing point")
-showLines      = input.bool(true, "Show Swing Lines", group="Display")
+showLines      = input.bool(true, "Show Zigzag Lines", group="Display")
 showLabels     = input.bool(true, "Show Labels (HH/HL/LH/LL)", group="Display")
 showPrices     = input.bool(true, "Show Price on Labels", group="Display")
 colorSwingHigh = input.color(color.red, "Swing High Color", group="Colors")
@@ -29,89 +36,138 @@ swingHighPrice = ta.pivothigh(high, swingLength, swingLength)
 swingLowPrice  = ta.pivotlow(low, swingLength, swingLength)
 
 // ─── State Variables ─────────────────────────────────────────────────────────
-var float lastSwingHigh     = na
-var int   lastSwingHighBar  = na
-var float lastSwingLow      = na
-var int   lastSwingLowBar   = na
+// lastType: 1 = swing high, -1 = swing low, 0 = none yet
+var int   lastType     = 0
+var float lastPrice    = na
+var int   lastBar      = na
 
-var float prevSwingHigh     = na
-var float prevSwingLow      = na
+var float prevHighPrice = na   // previous swing high price (for HH/LH comparison)
+var float prevLowPrice  = na   // previous swing low price  (for HL/LL comparison)
 
-var line  lastHighLine       = na
-var line  lastLowLine        = na
-
-// ─── Process Swing Highs ─────────────────────────────────────────────────────
+// ─── Process Swing High ─────────────────────────────────────────────────────
 if not na(swingHighPrice)
     swingBar = bar_index - swingLength
 
-    // Determine label text: Higher High or Lower High
-    labelText = ""
+    // Two consecutive highs → insert intermediate LOW between them
+    if lastType == 1 and not na(lastBar) and swingBar - lastBar > 1
+        float minVal = na
+        int   minIdx = na
+        for i = 1 to swingBar - lastBar - 1
+            offset = bar_index - lastBar - i
+            if offset >= 0
+                if na(minVal) or low[offset] < minVal
+                    minVal := low[offset]
+                    minIdx := lastBar + i
+
+        if not na(minVal)
+            // Label for inserted intermediate low
+            if showLabels
+                iLbl = na(prevLowPrice) ? "SL" : minVal > prevLowPrice ? "HL" : minVal < prevLowPrice ? "LL" : "EL"
+                if showPrices
+                    iLbl := iLbl + "\n" + str.tostring(minVal, format.mintick)
+                label.new(minIdx, minVal, iLbl,
+                         style=label.style_label_up,
+                         color=colorSwingLow,
+                         textcolor=color.white,
+                         size=size.small)
+
+            // Line from previous high → intermediate low
+            if showLines
+                line.new(lastBar, lastPrice, minIdx, minVal,
+                        color=colorSwingLow,
+                        width=lineWidth,
+                        style=lstyle)
+
+            prevLowPrice := minVal
+            lastPrice    := minVal
+            lastBar      := minIdx
+            lastType     := -1
+
+    // Label for swing high
     if showLabels
-        if na(lastSwingHigh)
-            labelText := "SH"
-        else if swingHighPrice > lastSwingHigh
-            labelText := "HH"
-        else if swingHighPrice < lastSwingHigh
-            labelText := "LH"
-        else
-            labelText := "EH"
-
+        hLbl = na(prevHighPrice) ? "SH" : swingHighPrice > prevHighPrice ? "HH" : swingHighPrice < prevHighPrice ? "LH" : "EH"
         if showPrices
-            labelText := labelText + "\n" + str.tostring(swingHighPrice, format.mintick)
-
-        label.new(swingBar, swingHighPrice, labelText,
+            hLbl := hLbl + "\n" + str.tostring(swingHighPrice, format.mintick)
+        label.new(swingBar, swingHighPrice, hLbl,
                  style=label.style_label_down,
                  color=colorSwingHigh,
                  textcolor=color.white,
                  size=size.small)
 
-    // Draw line connecting previous swing high to current
-    if showLines and not na(lastSwingHighBar)
-        lastHighLine := line.new(lastSwingHighBar, lastSwingHigh, swingBar, swingHighPrice,
-                                color=colorSwingHigh,
-                                width=lineWidth,
-                                style=lstyle)
+    // Line from previous point → swing high
+    if showLines and not na(lastBar) and lastType != 0
+        line.new(lastBar, lastPrice, swingBar, swingHighPrice,
+                color=colorSwingHigh,
+                width=lineWidth,
+                style=lstyle)
 
-    prevSwingHigh    := lastSwingHigh
-    lastSwingHigh    := swingHighPrice
-    lastSwingHighBar := swingBar
+    prevHighPrice := swingHighPrice
+    lastPrice    := swingHighPrice
+    lastBar      := swingBar
+    lastType     := 1
 
-// ─── Process Swing Lows ──────────────────────────────────────────────────────
+// ─── Process Swing Low ──────────────────────────────────────────────────────
 if not na(swingLowPrice)
     swingBar = bar_index - swingLength
 
-    // Determine label text: Higher Low or Lower Low
-    labelText = ""
+    // Two consecutive lows → insert intermediate HIGH between them
+    if lastType == -1 and not na(lastBar) and swingBar - lastBar > 1
+        float maxVal = na
+        int   maxIdx = na
+        for i = 1 to swingBar - lastBar - 1
+            offset = bar_index - lastBar - i
+            if offset >= 0
+                if na(maxVal) or high[offset] > maxVal
+                    maxVal := high[offset]
+                    maxIdx := lastBar + i
+
+        if not na(maxVal)
+            // Label for inserted intermediate high
+            if showLabels
+                iLbl = na(prevHighPrice) ? "SH" : maxVal > prevHighPrice ? "HH" : maxVal < prevHighPrice ? "LH" : "EH"
+                if showPrices
+                    iLbl := iLbl + "\n" + str.tostring(maxVal, format.mintick)
+                label.new(maxIdx, maxVal, iLbl,
+                         style=label.style_label_down,
+                         color=colorSwingHigh,
+                         textcolor=color.white,
+                         size=size.small)
+
+            // Line from previous low → intermediate high
+            if showLines
+                line.new(lastBar, lastPrice, maxIdx, maxVal,
+                        color=colorSwingHigh,
+                        width=lineWidth,
+                        style=lstyle)
+
+            prevHighPrice := maxVal
+            lastPrice    := maxVal
+            lastBar      := maxIdx
+            lastType     := 1
+
+    // Label for swing low
     if showLabels
-        if na(lastSwingLow)
-            labelText := "SL"
-        else if swingLowPrice > lastSwingLow
-            labelText := "HL"
-        else if swingLowPrice < lastSwingLow
-            labelText := "LL"
-        else
-            labelText := "EL"
-
+        lLbl = na(prevLowPrice) ? "SL" : swingLowPrice > prevLowPrice ? "HL" : swingLowPrice < prevLowPrice ? "LL" : "EL"
         if showPrices
-            labelText := labelText + "\n" + str.tostring(swingLowPrice, format.mintick)
-
-        label.new(swingBar, swingLowPrice, labelText,
+            lLbl := lLbl + "\n" + str.tostring(swingLowPrice, format.mintick)
+        label.new(swingBar, swingLowPrice, lLbl,
                  style=label.style_label_up,
                  color=colorSwingLow,
                  textcolor=color.white,
                  size=size.small)
 
-    // Draw line connecting previous swing low to current
-    if showLines and not na(lastSwingLowBar)
-        lastLowLine := line.new(lastSwingLowBar, lastSwingLow, swingBar, swingLowPrice,
-                               color=colorSwingLow,
-                               width=lineWidth,
-                               style=lstyle)
+    // Line from previous point → swing low
+    if showLines and not na(lastBar) and lastType != 0
+        line.new(lastBar, lastPrice, swingBar, swingLowPrice,
+                color=colorSwingLow,
+                width=lineWidth,
+                style=lstyle)
 
-    prevSwingLow    := lastSwingLow
-    lastSwingLow    := swingLowPrice
-    lastSwingLowBar := swingBar
+    prevLowPrice := swingLowPrice
+    lastPrice   := swingLowPrice
+    lastBar     := swingBar
+    lastType    := -1
 
 // ─── Plot invisible series for Data Window reference ─────────────────────────
-plot(lastSwingHigh, "Last Swing High", display=display.data_window, color=colorSwingHigh)
-plot(lastSwingLow, "Last Swing Low", display=display.data_window, color=colorSwingLow)
+plot(prevHighPrice, "Last Swing High", display=display.data_window, color=colorSwingHigh)
+plot(prevLowPrice, "Last Swing Low", display=display.data_window, color=colorSwingLow)
