@@ -1,0 +1,118 @@
+//@version=6
+// =============================================================================
+// Swing Drawing - Candle by Candle
+//
+// Zasady detekcji swingów:
+//   Inside bar  : świeca wewnątrz poprzedniej efektywnej świecy → POMIJANA.
+//                 Referencja HIGH/LOW pozostaje na świecy PRZED inside barem.
+//   Outside bar : ciało świecy określa kolejność dotknięcia ekstremów:
+//                   Bycza (close >= open) → najpierw LOW, potem HIGH
+//                   Niedźwiedzia (close < open) → najpierw HIGH, potem LOW
+//   Normalna    : wyższy HIGH → przedłuż swing w górę
+//                 niższy HIGH niż referencja → odwróć na downtrend
+//                 niższy LOW → przedłuż swing w dół
+//                 wyższy LOW niż referencja → odwróć na uptrend
+// =============================================================================
+indicator("Swing Drawing - Bar by Bar", overlay=true, max_lines_count=500)
+
+// ── Inputs ────────────────────────────────────────────────────────────────────
+upCol = input.color(color.green, "Kolor UP",      group="Styl")
+dnCol = input.color(color.red,   "Kolor DOWN",    group="Styl")
+lnWid = input.int(2, "Grubość linii", minval=1, maxval=5, group="Styl")
+
+// ── Stan swinga ───────────────────────────────────────────────────────────────
+var float refH     = na   // HIGH ostatniej efektywnej świecy (nie-IB)
+var float refL     = na   // LOW  ostatniej efektywnej świecy (nie-IB)
+var int   trend    = 0    //  1 = uptrend,  -1 = downtrend
+var float extPrice = na   // bieżące ekstremum (najwyższy H w up / najniższy L w down)
+var int   extIdx   = na   // bar_index bieżącego ekstremum
+var line  swLine   = na   // aktywna linia swinga (rozciągana na bieżąco)
+
+// ── Klasyfikacja świecy (względem ostatniej efektywnej) ───────────────────────
+isIB   = not na(refH) and high <= refH and low >= refL   // inside bar
+isOB   = not na(refH) and high >  refH and low <  refL   // outside bar
+isBull = close >= open                                    // bycze ciało
+
+// ── Pomocnik: rysuj nową linię ────────────────────────────────────────────────
+ln(x1, y1, x2, y2, col) =>
+    line.new(x1, y1, x2, y2, color=col, width=lnWid, xloc=xloc.bar_index)
+
+// ── Logika główna (na każdej zamkniętej świecy) ───────────────────────────────
+if barstate.isconfirmed
+
+    // ── Inicjalizacja na pierwszej świecy ─────────────────────────────────────
+    if na(refH)
+        refH     := high
+        refL     := low
+        trend    := 1
+        extPrice := high
+        extIdx   := bar_index
+        swLine   := ln(bar_index, low, bar_index, high, upCol)
+
+    // ── Pomiń inside bary (nie aktualizuj referencji) ─────────────────────────
+    else if not isIB
+
+        // ── Outside bar ───────────────────────────────────────────────────────
+        if isOB
+            if isBull
+                // Bycza OB: najpierw LOW, potem HIGH → kończy w uptrend
+                if trend == 1
+                    // Był uptrend: zamknij na ostatnim ekstremum, dodaj dip do OB_low,
+                    // zacznij nowy upswing od OB_low
+                    line.set_xy2(swLine, extIdx, extPrice)
+                    ln(extIdx, extPrice, bar_index, low, dnCol)
+                else
+                    // Był downtrend: przedłuż w dół do OB_low, odwróć w górę
+                    line.set_xy2(swLine, bar_index, low)
+                swLine   := ln(bar_index, low, bar_index, high, upCol)
+                extPrice := high
+                extIdx   := bar_index
+                trend    := 1
+
+            else
+                // Niedźwiedzia OB: najpierw HIGH, potem LOW → kończy w downtrend
+                if trend == 1
+                    // Był uptrend: przedłuż w górę do OB_high, odwróć w dół
+                    line.set_xy2(swLine, bar_index, high)
+                else
+                    // Był downtrend: zamknij na ostatnim ekstremum, dodaj skok do OB_high,
+                    // zacznij nowy downswing od OB_high
+                    line.set_xy2(swLine, extIdx, extPrice)
+                    ln(extIdx, extPrice, bar_index, high, upCol)
+                swLine   := ln(bar_index, high, bar_index, low, dnCol)
+                extPrice := low
+                extIdx   := bar_index
+                trend    := -1
+
+        // ── Normalna świeca ───────────────────────────────────────────────────
+        else
+            if trend == 1
+                if high >= refH
+                    // Wyższy lub równy high → przedłuż upswing
+                    extPrice := high
+                    extIdx   := bar_index
+                    line.set_xy2(swLine, bar_index, high)
+                else
+                    // Niższy high → szczyt był w extIdx/extPrice → odwrócenie
+                    line.set_xy2(swLine, extIdx, extPrice)
+                    swLine   := ln(extIdx, extPrice, bar_index, low, dnCol)
+                    extPrice := low
+                    extIdx   := bar_index
+                    trend    := -1
+            else
+                if low <= refL
+                    // Niższy lub równy low → przedłuż downswing
+                    extPrice := low
+                    extIdx   := bar_index
+                    line.set_xy2(swLine, bar_index, low)
+                else
+                    // Wyższy low → dołek był w extIdx/extPrice → odwrócenie
+                    line.set_xy2(swLine, extIdx, extPrice)
+                    swLine   := ln(extIdx, extPrice, bar_index, high, upCol)
+                    extPrice := high
+                    extIdx   := bar_index
+                    trend    := 1
+
+        // Aktualizuj referencję (tylko dla nie-IB świec)
+        refH := high
+        refL := low
